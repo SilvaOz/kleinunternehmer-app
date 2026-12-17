@@ -34,7 +34,8 @@ function InvoiceForm() {
   const [dueAt, setDueAt] = useState(defaultDueAt);
   const [currency] = useState("EUR");
   const [items, setItems] = useState<Item[]>([{ title: "", qty: 1, unitPrice: 0 }]);
-  const [footerText, setFooterText] = useState("Vielen Dank für Ihren Auftrag.");
+  const [footerText, setFooterText] = useState("Herzlichen Dank für Ihr Vertrauen und die Zusammenarbeit!");
+  const [serviceDate, setServiceDate] = useState("");
   const [saving, setSaving] = useState(false);
   const [issuing, setIssuing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +65,7 @@ function InvoiceForm() {
           if (inv.clientId) setClientId(inv.clientId);
           if (inv.dueAt) setDueAt(new Date(inv.dueAt).toISOString().slice(0, 10));
           if (inv.footerText) setFooterText(inv.footerText);
+          if (inv.serviceDate) setServiceDate(inv.serviceDate);
           if (inv.items?.length > 0) {
             setItems(
               inv.items.map((it: { title: string; qty: number; unitPrice: number }) => ({
@@ -102,6 +104,7 @@ function InvoiceForm() {
       clientId: clientId || undefined,
       dueAt: dueAt || undefined,
       footerText: footerText || undefined,
+      serviceDate: serviceDate.trim() || undefined,
       items: items
         .filter((it) => it.title.trim())
         .map((it) => ({ title: it.title, qty: it.qty, unitPrice: it.unitPrice, lines: [] })),
@@ -227,6 +230,21 @@ function InvoiceForm() {
             </div>
           </div>
 
+          {/* Leistungszeitraum / -datum */}
+          <div className={styles.section}>
+            <label className={styles.sectionLabel}>
+              LEISTUNGSZEITRAUM / LEISTUNGSDATUM *
+            </label>
+            <input
+              className={styles.textInput}
+              type="text"
+              placeholder="z. B. 17.12.2026 oder 01.12.2026 bis 17.12.2026"
+              value={serviceDate}
+              onChange={(e) => setServiceDate(e.target.value)}
+              required
+            />
+          </div>
+
           {/* Date & currency */}
           <div className={styles.row2}>
             <div className={styles.section}>
@@ -280,8 +298,7 @@ function InvoiceForm() {
                     className={`${styles.textInput} ${styles.center}`}
                     type="number"
                     step="0.01"
-                    min="0"
-                    value={item.unitPrice || ""}
+                    value={item.unitPrice === 0 ? "" : item.unitPrice}
                     onChange={(e) => updateItem(i, "unitPrice", parseFloat(e.target.value) || 0)}
                   />
                 </div>

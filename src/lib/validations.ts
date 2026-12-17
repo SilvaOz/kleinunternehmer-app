@@ -195,8 +195,21 @@ export const InvoiceItemSchema = z.object({
   title: nonEmptyString,
   lines: z.array(z.string().trim()).optional(),
   qty: z.coerce.number().min(0).default(1),
-  unitPrice: z.coerce.number().min(0, "unitPrice muss >= 0 sein"),
+  // unitPrice puede ser negativo (descuentos, abonos, Gutschriften)
+  unitPrice: z.coerce.number(),
 });
+
+// ─────────────────────────────────────────────
+// PAYMENT (Schlussrechnung)
+// ─────────────────────────────────────────────
+
+export const PaymentInputSchema = z.object({
+  date: z.coerce.date(),
+  amount: z.coerce.number(),
+  description: optionalString,
+});
+
+export type PaymentInput = z.infer<typeof PaymentInputSchema>;
 
 export type InvoiceItemInput = z.infer<typeof InvoiceItemSchema>;
 
@@ -209,6 +222,8 @@ export const InvoiceDraftCreateSchema = z.object({
   items: z.array(InvoiceItemSchema).min(1, "Mindestens eine Position erforderlich"),
   dueAt: z.coerce.date().optional(),
   footerText: optionalString,
+  serviceDate: optionalString,
+  payments: z.array(PaymentInputSchema).optional(),
 });
 
 export const InvoiceDraftUpdateSchema = z.object({
@@ -216,6 +231,8 @@ export const InvoiceDraftUpdateSchema = z.object({
   items: z.array(InvoiceItemSchema).min(1).optional(),
   dueAt: z.coerce.date().optional(),
   footerText: optionalString,
+  serviceDate: optionalString,
+  payments: z.array(PaymentInputSchema).optional(),
 });
 
 export type InvoiceDraftCreateInput = z.infer<typeof InvoiceDraftCreateSchema>;

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import { getOwnerIdFromCookies } from "@/lib/auth";
-import { InvoiceDraftUpdateSchema, ClientSnapshotSchema, InvoiceItemSchema } from "@/lib/validations";
+import { InvoiceDraftUpdateSchema, ClientSnapshotSchema, InvoiceItemSchema, PaymentInputSchema } from "@/lib/validations";
 import { z } from "zod";
 import Invoice from "@/models/Invoice";
 
@@ -206,7 +206,9 @@ export async function DELETE(
 
 // ─────────────────────────────────────────────
 // PATCH /api/invoices/:id
-// Edita clientSnapshot y/o invoiceNumber (cualquier status)
+// Edita campos de la factura (cualquier status).
+// Campos aceptados: clientSnapshot, invoiceNumber, items,
+//   issuedAt, dueAt, footerText, serviceDate, payments, status
 // ─────────────────────────────────────────────
 
 export async function PATCH(
@@ -232,7 +234,8 @@ export async function PATCH(
     }
 
     const raw = await req.json();
-    const update: Record<string, unknown> = {};
+    const setOps: Record<string, unknown> = {};
+    const unsetOps: Record<string, 1> = {};
 
     if (raw.clientSnapshot !== undefined) {
       const parsed = ClientSnapshotSchema.safeParse(raw.clientSnapshot);
@@ -242,7 +245,7 @@ export async function PATCH(
           { status: 400 }
         );
       }
-      update.clientSnapshot = parsed.data;
+      setOps.clientSnapshot = parsed.data;
     }
 
     if (raw.invoiceNumber !== undefined) {
@@ -253,7 +256,7 @@ export async function PATCH(
           { status: 400 }
         );
       }
-      update.invoiceNumber = num;
+      setOps.invoiceNumber = num;
     }
 
     if (raw.items !== undefined) {
@@ -264,20 +267,30 @@ export async function PATCH(
           { status: 400 }
         );
       }
-      update.items = parsed.data;
       const subtotal = Math.round(
         parsed.data.reduce((sum, item) => sum + item.qty * item.unitPrice, 0) * 100
       ) / 100;
-      update.subtotal = subtotal;
-      update.total = subtotal;
+      if (subtotal < 0) {
+        return NextResponse.json(
+          { success: false, error: "Gesamtbetrag darf nicht negativ sein." },
+          { status: 422 }
+        );
+      }
+      setOps.items    = parsed.data;
+      setOps.subtotal = subtotal;
+      setOps.total    = subtotal;
     }
 
     if (raw.dueAt !== undefined) {
-      const d = new Date(raw.dueAt);
-      if (isNaN(d.getTime())) {
-        return NextResponse.json({ success: false, error: "Ungültiges Fälligkeitsdatum" }, { status: 400 });
+      if (raw.dueAt === null || raw.dueAt === "") {
+        unsetOps.dueAt = 1;
+      } else {
+        const d = new Date(raw.dueAt);
+        if (isNaN(d.getTime())) {
+          return NextResponse.json({ success: false, error: "Ungültiges Fälligkeitsdatum" }, { status: 400 });
+        }
+        setOps.dueAt = d;
       }
-      update.dueAt = d;
     }
 
     if (raw.issuedAt !== undefined) {
@@ -285,10 +298,52 @@ export async function PATCH(
       if (isNaN(d.getTime())) {
         return NextResponse.json({ success: false, error: "Ungültiges Rechnungsdatum" }, { status: 400 });
       }
-      update.issuedAt = d;
+      setOps.issuedAt = d;
     }
 
-    if (Object.keys(update).length === 0) {
+    if (raw.footerText !== undefined) {
+      setOps.footerText = String(raw.footerText).trim();
+    }
+
+    if (raw.serviceDate !== undefined) {
+      const sd = String(raw.serviceDate).trim();
+      if (sd) {
+        setOps.serviceDate = sd;
+      } else {
+        unsetOps.serviceDate = 1;
+      }
+    }
+
+    if (raw.payments !== undefined) {
+      const parsed = z.array(PaymentInputSchema).safeParse(raw.payments);
+      if (!parsed.success) {
+        return NextResponse.json(
+          { success: false, error: "Ungültige Zahlungsdaten", details: parsed.error.flatten() },
+          { status: 400 }
+        );
+      }
+      setOps.payments = parsed.data;
+    }
+
+    // ── Cambio de estado (issued ↔ paid) ──────────────────────────────
+    if (raw.status !== undefined) {
+      const newStatus = String(raw.status);
+      const allowedNew = ["issued", "paid"];
+      if (!allowedNew.includes(newStatus)) {
+        return NextResponse.json(
+          { success: false, error: "Ungültiger Statuswechsel." },
+          { status: 400 }
+        );
+      }
+      setOps.status = newStatus;
+      if (newStatus === "paid") {
+        setOps.paidAt = raw.paidAt ? new Date(raw.paidAt) : new Date();
+      } else if (newStatus === "issued") {
+        unsetOps.paidAt = 1;
+      }
+    }
+
+    if (Object.keys(setOps).length === 0 && Object.keys(unsetOps).length === 0) {
       return NextResponse.json(
         { success: false, error: "Keine Änderungen übergeben" },
         { status: 400 }
@@ -297,9 +352,41 @@ export async function PATCH(
 
     await connectDB();
 
+    // ── Historial de revisiones (GoBD) ───────────────────────────────
+    // Si se modifican posiciones, textos o fechas → guardar estado anterior
+    const needsRevision =
+      setOps.items !== undefined ||
+      setOps.footerText !== undefined ||
+      setOps.serviceDate !== undefined ||
+      unsetOps.serviceDate !== undefined;
+
+    const mongoUpdate: Record<string, unknown> = {};
+
+    if (needsRevision) {
+      const current = await Invoice.findOne({ _id: id, ownerId }).lean();
+      if (current) {
+        const revision = {
+          correctedAt: new Date(),
+          items:       current.items,
+          subtotal:    current.subtotal,
+          total:       current.total,
+          footerText:  current.footerText,
+          serviceDate: current.serviceDate,
+        };
+        // Guardar en historial, máximo 10 revisiones
+        mongoUpdate.$push = {
+          revisions: { $each: [revision], $slice: -10 },
+        };
+        setOps.correctedAt = new Date();
+      }
+    }
+
+    if (Object.keys(setOps).length > 0)   mongoUpdate.$set   = setOps;
+    if (Object.keys(unsetOps).length > 0)  mongoUpdate.$unset = unsetOps;
+
     const invoice = await Invoice.findOneAndUpdate(
       { _id: id, ownerId },
-      { $set: update },
+      mongoUpdate,
       { new: true }
     ).lean();
 

@@ -106,6 +106,12 @@ export async function GET(
       total:                invoice.total,
       kleinunternehmerText: invoice.kleinunternehmerText,
       footerText:           invoice.footerText,
+      serviceDate:          invoice.serviceDate,
+      payments:             invoice.payments?.map((p) => ({
+        date:        p.date,
+        amount:      p.amount,
+        description: p.description,
+      })),
       stornoOf:             invoice.stornoOf?.toString(),
       stornoId:             invoice.stornoId?.toString(),
     };

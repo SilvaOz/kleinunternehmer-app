@@ -16,6 +16,12 @@ import { formatEUR, formatDateDE, safeRound2 } from "@/lib/formatters";
 // Tipos
 // ─────────────────────────────────────────────
 
+export type IInvoicePayment = {
+  date: Date | string;
+  amount: number;
+  description?: string;
+};
+
 export type IInvoiceLean = {
   _id: string;
   invoiceNumber: string;
@@ -36,6 +42,8 @@ export type IInvoiceLean = {
   total: number;
   kleinunternehmerText: string;
   footerText?: string;
+  serviceDate?: string;
+  payments?: IInvoicePayment[];
   stornoOf?: string;
   stornoId?: string;
   buyerReference?: string;
@@ -61,6 +69,7 @@ const C = {
   textSoft: "#888888",
   border:   "#cccccc",
   storno:   "#dc2626",
+  green:    "#16a34a",
 } as const;
 
 const PAD = 44;
@@ -164,6 +173,11 @@ const S = StyleSheet.create({
     fontSize:     16,
     fontFamily:   "Helvetica-Bold",
     color:        C.black,
+    marginBottom: 2,
+  },
+  heroOwnerName: {
+    fontSize:     9.5,
+    color:        C.textMid,
     marginBottom: 5,
   },
   heroMeta: {
@@ -309,6 +323,59 @@ const S = StyleSheet.create({
   tdTitle:  { fontSize: 9.5, fontFamily: "Helvetica-Bold", color: C.text },
   tdLine:   { fontSize: 8.5, color: C.textSoft, marginTop: 2 },
   tdFooter: { fontSize: 10,  fontFamily: "Helvetica-Bold", color: C.black },
+  // importe negativo en rojo suave
+  tdNegative: { color: "#b91c1c" },
+
+  // ── Bloque de pagos recibidos (Schlussrechnung) ───────────────────────
+  paymentsBlock: {
+    marginTop:    12,
+    marginBottom: 4,
+    borderTopWidth:    0.5,
+    borderTopColor:    C.border,
+    paddingTop:        10,
+  },
+  paymentRow: {
+    flexDirection:  "row",
+    justifyContent: "space-between",
+    marginBottom:   5,
+    paddingHorizontal: 10,
+  },
+  paymentLabel: {
+    fontSize: 9.5,
+    color:    C.textMid,
+    flex:     1,
+  },
+  paymentLabelBold: {
+    fontSize:   10,
+    fontFamily: "Helvetica-Bold",
+    color:      C.black,
+    flex:       1,
+  },
+  paymentAmount: {
+    fontSize: 9.5,
+    color:    C.textMid,
+    width:    90,
+    textAlign: "right",
+  },
+  paymentAmountNeg: {
+    fontSize: 9.5,
+    color:    "#b91c1c",
+    width:    90,
+    textAlign: "right",
+  },
+  paymentAmountBold: {
+    fontSize:   10,
+    fontFamily: "Helvetica-Bold",
+    color:      C.black,
+    width:      90,
+    textAlign:  "right",
+  },
+  paymentDivider: {
+    height:          0.5,
+    backgroundColor: C.border,
+    marginVertical:  6,
+    marginHorizontal: 10,
+  },
 
   // ── Total en caja oscura ──────────────────────────────────────────────
   totalBlock: {
@@ -339,6 +406,25 @@ const S = StyleSheet.create({
     color:        C.textMid,
     marginBottom: 16,
     lineHeight:   1.5,
+  },
+
+  // ── Bloque bezahlt ────────────────────────────────────────────────────
+  bezahltBlock: {
+    marginBottom:    20,
+    borderLeftWidth: 3,
+    borderLeftColor: C.green,
+    paddingLeft:     10,
+  },
+  bezahltTitle: {
+    fontSize:     10,
+    fontFamily:   "Helvetica-Bold",
+    color:        C.green,
+    marginBottom: 4,
+  },
+  bezahltText: {
+    fontSize:   9.5,
+    color:      C.textMid,
+    lineHeight: 1.6,
   },
 
   // ── Bloque de pago ────────────────────────────────────────────────────
@@ -391,6 +477,28 @@ const S = StyleSheet.create({
     textAlign:  "center",
   },
 
+  // ── Sello BEZAHLT ─────────────────────────────────────────────────────
+  stampBezahlt: {
+    position:   "absolute",
+    top:        310,
+    left:       60,
+    right:      60,
+    alignItems: "center",
+    transform:  "rotate(-25deg)",
+  },
+  stampBezahltText: {
+    fontSize:    80,
+    fontFamily:  "Helvetica-Bold",
+    color:       "#16a34a",
+    opacity:     0.08,
+    textAlign:   "center",
+    borderWidth: 5,
+    borderColor: "#16a34a",
+    borderRadius: 6,
+    paddingHorizontal: 12,
+    paddingVertical:   4,
+  },
+
   // ── Footer ────────────────────────────────────────────────────────────
   footer: {
     position:       "absolute",
@@ -407,7 +515,7 @@ const S = StyleSheet.create({
 });
 
 // ─────────────────────────────────────────────
-// Helper
+// Helpers
 // ─────────────────────────────────────────────
 
 function snapshotName(s: IClientSnapshot): string {
@@ -427,10 +535,19 @@ export default function InvoicePDF({ invoice, company }: InvoicePDFProps) {
   const snapshot  = invoice.clientSnapshot;
   const isStorno  = Boolean(invoice.stornoOf);
   const cancelled = Boolean(invoice.stornoId);
+  const isPaid    = invoice.status === "paid";
 
-  const footerLine = invoice.footerText?.trim()
+  const payments = invoice.payments ?? [];
+  const paidTotal = safeRound2(payments.reduce((s, p) => s + p.amount, 0));
+  const openAmount = safeRound2(invoice.total - paidTotal);
+
+  // Footer de página: siempre la dirección de la empresa
+  const footerLine = `${company.name} · ${company.street} · ${company.zip} ${company.city}`;
+
+  // Texto de cierre editable (footerText), con valor por defecto
+  const closingText = invoice.footerText?.trim()
     ? invoice.footerText
-    : `${company.name} · ${company.street} · ${company.zip} ${company.city}`;
+    : "Herzlichen Dank für Ihr Vertrauen und die Zusammenarbeit!";
 
   return (
     <Document
@@ -461,6 +578,10 @@ export default function InvoicePDF({ invoice, company }: InvoicePDFProps) {
               {isStorno ? "STORNORECHNUNG" : "RECHNUNG"}
             </Text>
             <Text style={S.heroCompanyName}>{company.name}</Text>
+            {/* Nombre completo del titular debajo del nombre de empresa */}
+            {company.accountHolder && company.accountHolder !== company.name && (
+              <Text style={S.heroOwnerName}>{company.accountHolder}</Text>
+            )}
             <Text style={S.heroMeta}>{company.street}</Text>
             <Text style={S.heroMeta}>{company.zip} {company.city}</Text>
             {company.taxNumber && (
@@ -519,11 +640,28 @@ export default function InvoicePDF({ invoice, company }: InvoicePDFProps) {
                   {invoice.issuedAt ? formatDateDE(new Date(invoice.issuedAt)) : "–"}
                 </Text>
               </View>
-              {invoice.dueAt && (
+              {/* Leistungszeitraum */}
+              {invoice.serviceDate && (
+                <View style={S.metaRow}>
+                  <Text style={S.metaLabel}>Leistungszeitraum:</Text>
+                  <Text style={S.metaValue}>{invoice.serviceDate}</Text>
+                </View>
+              )}
+              {/* Fällig bis — ocultar si está pagada */}
+              {!isPaid && invoice.dueAt && (
                 <View style={S.metaRow}>
                   <Text style={S.metaLabel}>Fällig bis:</Text>
                   <Text style={S.metaValue}>
                     {formatDateDE(new Date(invoice.dueAt))}
+                  </Text>
+                </View>
+              )}
+              {/* Bezahlt am */}
+              {isPaid && invoice.paidAt && (
+                <View style={S.metaRow}>
+                  <Text style={S.metaLabel}>Bezahlt am:</Text>
+                  <Text style={[S.metaValue, { color: C.green }]}>
+                    {formatDateDE(new Date(invoice.paidAt))}
                   </Text>
                 </View>
               )}
@@ -542,22 +680,28 @@ export default function InvoicePDF({ invoice, company }: InvoicePDFProps) {
               <Text style={[isStorno ? S.thCellStorno : S.thCell, S.colTotal]}>Betrag</Text>
             </View>
 
-            {invoice.items.map((item, idx) => (
-              <View key={idx} style={[S.tableRow, idx % 2 === 1 ? S.tableRowAlt : {}]}>
-                <Text style={[S.tdText, S.colPos]}>{idx + 1}</Text>
-                <View style={S.colDesc}>
-                  <Text style={S.tdTitle}>{item.title}</Text>
-                  {item.lines?.map((line, li) => (
-                    <Text key={li} style={S.tdLine}>· {line}</Text>
-                  ))}
+            {invoice.items.map((item, idx) => {
+              const lineTotal = safeRound2(item.qty * item.unitPrice);
+              const isNeg = lineTotal < 0 || item.unitPrice < 0;
+              return (
+                <View key={idx} style={[S.tableRow, idx % 2 === 1 ? S.tableRowAlt : {}]}>
+                  <Text style={[S.tdText, S.colPos]}>{idx + 1}</Text>
+                  <View style={S.colDesc}>
+                    <Text style={S.tdTitle}>{item.title}</Text>
+                    {item.lines?.map((line, li) => (
+                      <Text key={li} style={S.tdLine}>· {line}</Text>
+                    ))}
+                  </View>
+                  <Text style={[S.tdText, S.colQty]}>{item.qty}</Text>
+                  <Text style={[S.tdText, S.colPrice, isNeg ? S.tdNegative : {}]}>
+                    {formatEUR(item.unitPrice)}
+                  </Text>
+                  <Text style={[S.tdText, S.colTotal, isNeg ? S.tdNegative : {}]}>
+                    {formatEUR(lineTotal)}
+                  </Text>
                 </View>
-                <Text style={[S.tdText, S.colQty]}>{item.qty}</Text>
-                <Text style={[S.tdText, S.colPrice]}>{formatEUR(item.unitPrice)}</Text>
-                <Text style={[S.tdText, S.colTotal]}>
-                  {formatEUR(safeRound2(item.qty * item.unitPrice))}
-                </Text>
-              </View>
-            ))}
+              );
+            })}
 
             <View style={S.tableFooterRow}>
               <Text style={[S.tdFooter, S.colPos]}></Text>
@@ -568,17 +712,50 @@ export default function InvoicePDF({ invoice, company }: InvoicePDFProps) {
             </View>
           </View>
 
-          {/* ── Gesamtbetrag en caja amarilla ── */}
-          <View style={S.totalBlock}>
-            <Text style={S.totalLabel}>Gesamtbetrag</Text>
-            <Text style={S.totalAmount}>{formatEUR(invoice.total)} EUR</Text>
-          </View>
+          {/* ── Pagos recibidos (Schlussrechnung) ── */}
+          {payments.length > 0 && (
+            <View style={S.paymentsBlock}>
+              {/* Gesamtpauschale */}
+              <View style={S.paymentRow}>
+                <Text style={S.paymentLabelBold}>Gesamtpauschale</Text>
+                <Text style={S.paymentAmountBold}>{formatEUR(invoice.total)}</Text>
+              </View>
+              {/* Cada pago */}
+              {payments.map((p, i) => (
+                <View key={i} style={S.paymentRow}>
+                  <Text style={S.paymentLabel}>
+                    {p.description
+                      ? `${p.description} (${formatDateDE(new Date(p.date))})`
+                      : `Zahlung am ${formatDateDE(new Date(p.date))}`}
+                  </Text>
+                  <Text style={S.paymentAmountNeg}>
+                    {formatEUR(-safeRound2(p.amount))}
+                  </Text>
+                </View>
+              ))}
+              {/* Separador */}
+              <View style={S.paymentDivider} />
+              {/* Offener Betrag */}
+              <View style={S.paymentRow}>
+                <Text style={S.paymentLabelBold}>Offener Betrag</Text>
+                <Text style={S.paymentAmountBold}>{formatEUR(openAmount)}</Text>
+              </View>
+            </View>
+          )}
+
+          {/* ── Gesamtbetrag en caja oscura ── */}
+          {payments.length === 0 && (
+            <View style={S.totalBlock}>
+              <Text style={S.totalLabel}>Gesamtbetrag</Text>
+              <Text style={S.totalAmount}>{formatEUR(invoice.total)}</Text>
+            </View>
+          )}
 
           {/* ── §19 UStG ── */}
           <Text style={S.legalText}>{invoice.kleinunternehmerText}</Text>
 
-          {/* ── Información de pago ── */}
-          {!isStorno && (company.iban || company.bic) && (
+          {/* ── Información de pago — solo si NO está pagada y NO es storno ── */}
+          {!isPaid && !isStorno && (company.iban || company.bic) && (
             <View style={S.payBlock}>
               <Text style={S.payHint}>
                 Bitte überweisen Sie den Gesamtbetrag auf folgendes Konto:
@@ -604,10 +781,19 @@ export default function InvoicePDF({ invoice, company }: InvoicePDFProps) {
             </View>
           )}
 
-          {/* ── Cierre ── */}
-          <Text style={S.closingText}>
-            Herzlichen Dank für Ihr Vertrauen und die Zusammenarbeit!
-          </Text>
+          {/* ── Status: Bezahlt — solo si está pagada y NO es storno ── */}
+          {isPaid && !isStorno && (
+            <View style={S.bezahltBlock}>
+              <Text style={S.bezahltTitle}>Status: Bezahlt ✓</Text>
+              <Text style={S.bezahltText}>
+                Diese Rechnung ist bereits vollständig beglichen.
+                Es ist nichts mehr zu bezahlen.
+              </Text>
+            </View>
+          )}
+
+          {/* ── Cierre (footerText editable) ── */}
+          <Text style={S.closingText}>{closingText}</Text>
           <Text style={S.closingName}>{company.accountHolder || company.name}</Text>
 
         </View>
@@ -619,7 +805,14 @@ export default function InvoicePDF({ invoice, company }: InvoicePDFProps) {
           </View>
         )}
 
-        {/* ── Footer ── */}
+        {/* ── Sello BEZAHLT ── */}
+        {isPaid && (
+          <View style={S.stampBezahlt}>
+            <Text style={S.stampBezahltText}>BEZAHLT</Text>
+          </View>
+        )}
+
+        {/* ── Footer (siempre la dirección de la empresa) ── */}
         <View style={S.footer}>
           <Text>{footerLine}</Text>
         </View>

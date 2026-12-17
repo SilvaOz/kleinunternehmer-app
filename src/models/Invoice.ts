@@ -21,7 +21,22 @@ export interface IInvoiceItem {
   title: string;
   lines?: string[];
   qty: number;
-  unitPrice: number; // puede ser negativo en storno
+  unitPrice: number; // puede ser negativo en storno o descuentos
+}
+
+export interface IPayment {
+  date: Date;
+  amount: number;        // importe positivo (ya recibido)
+  description?: string;  // ej. "Erste Hälfte, bezahlt am 15.09.2026"
+}
+
+export interface IRevision {
+  correctedAt: Date;
+  items:       IInvoiceItem[];
+  subtotal:    number;
+  total:       number;
+  footerText?: string;
+  serviceDate?: string;
 }
 
 export interface IPdfMeta {
@@ -55,6 +70,11 @@ export interface IInvoice extends Document {
 
   kleinunternehmerText: string;
   footerText?: string;
+
+  serviceDate?: string;    // Leistungszeitraum / Leistungsdatum (texto libre)
+  payments?: IPayment[];   // pagos ya recibidos (Schlussrechnung)
+  correctedAt?: Date;      // última vez que se corrigió (Korrigieren)
+  revisions?: IRevision[]; // historial de versiones anteriores (máx. 10)
 
   pdf?: IPdfMeta;
   // TODO: xrechnung?: { url: string; generatedAt: Date }
@@ -93,6 +113,27 @@ const InvoiceItemSchema = new Schema<IInvoiceItem>(
     qty: { type: Number, required: true, default: 1, min: 0 },
     // unitPrice puede ser negativo en stornorechnung
     unitPrice: { type: Number, required: true },
+  },
+  { _id: false }
+);
+
+const RevisionSubSchema = new Schema<IRevision>(
+  {
+    correctedAt: { type: Date,   required: true },
+    items:       { type: [InvoiceItemSchema], required: true },
+    subtotal:    { type: Number, required: true },
+    total:       { type: Number, required: true },
+    footerText:  { type: String, trim: true },
+    serviceDate: { type: String, trim: true },
+  },
+  { _id: false }
+);
+
+const PaymentSubSchema = new Schema<IPayment>(
+  {
+    date:        { type: Date,   required: true },
+    amount:      { type: Number, required: true },
+    description: { type: String, trim: true },
   },
   { _id: false }
 );
@@ -172,6 +213,23 @@ const InvoiceSchema = new Schema<IInvoice>(
     footerText: {
       type: String,
       default: () => process.env.INVOICE_FOOTER_TEXT ?? "",
+    },
+
+    serviceDate: {
+      type: String,
+      trim: true,
+    },
+
+    payments: {
+      type: [PaymentSubSchema],
+    },
+
+    correctedAt: {
+      type: Date,
+    },
+
+    revisions: {
+      type: [RevisionSubSchema],
     },
 
     pdf: {

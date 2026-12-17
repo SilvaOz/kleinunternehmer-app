@@ -93,9 +93,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     await connectDB();
 
-    const { clientId, items, dueAt, footerText } = parsed.data;
+    const { clientId, items, dueAt, footerText, serviceDate, payments } = parsed.data;
 
     const tempId = new mongoose.Types.ObjectId();
+
+    // Validar que el total no sea negativo
+    const computedTotal = items.reduce((s, i) => s + i.qty * i.unitPrice, 0);
+    if (computedTotal < 0) {
+      return NextResponse.json(
+        { success: false, error: "Gesamtbetrag darf nicht negativ sein." },
+        { status: 422 }
+      );
+    }
 
     // Normalizar y validar items
     const normalizedItems = Array.isArray(items)
@@ -128,6 +137,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     if (footerText) {
       invoiceData.footerText = footerText;
+    }
+
+    if (serviceDate) {
+      invoiceData.serviceDate = serviceDate;
+    }
+
+    if (payments && payments.length > 0) {
+      invoiceData.payments = payments;
     }
 
     const invoice = await Invoice.create(invoiceData);
